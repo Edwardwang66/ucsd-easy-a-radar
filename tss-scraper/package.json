@@ -1,0 +1,13 @@
+{
+  "name": "easy-a-radar-tss-scraper",
+  "private": true,
+  "description": "Scheduled TSS refresh for UCSD Easy-A Radar (runs on your own computer, using your TSS sign-in).",
+  "scripts": {
+    "login": "node auto-refresh.js --login",
+    "refresh": "node auto-refresh.js",
+    "dry-run": "node auto-refresh.js --dry-run"
+  },
+  "dependencies": {
+    "playwright-core": "1.49.1"
+  }
+}

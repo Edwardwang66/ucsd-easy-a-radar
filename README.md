@@ -271,6 +271,9 @@ Schedule is saved per quarter, so switching back and forth keeps each quarter's 
 6. `node healthcheck.js` → prune orphans, fill coverage gaps.
 7. `node build.js`, then commit.
 
+During the quarter, `tss-scraper/auto-refresh.js` can repeat steps 2–7 on a schedule (seats,
+instructors, rooms) from your own signed-in Chrome. See `tss-scraper/README.md`.
+
 ## Regenerating data.json / schedule.json
 
 `data.json` is produced by joining grade JSONs, RMP professors, and the term's catalog. Since
