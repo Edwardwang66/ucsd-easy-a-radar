@@ -33,6 +33,11 @@ already works without a prompt.
 6. If anything changed, it commits `data: TSS refresh <time>` and pushes to `main`, and Vercel deploys.
    If any step fails, it resets the tree and `main` stays untouched.
 
+TSS and UCSD SSO keep you signed in with *session* cookies, which Chrome drops when it closes.
+`--login` therefore saves them to `~/.easy-a-radar/tss-cookies.json`, and each run loads them back.
+That file holds your TSS session, so keep it private. The browser runs as a normal window parked
+off-screen rather than headless.
+
 Logs: `~/.easy-a-radar/auto-refresh.log`. Remove the schedule with `--uninstall`. Use
 `--from <file>` to run the pipeline on a scrape you already have. Use `--show` to watch the browser.
 

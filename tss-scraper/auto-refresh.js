@@ -31,6 +31,9 @@ const HOME = path.join(os.homedir(), ".easy-a-radar");
 const PROFILE = path.join(HOME, "tss-profile");
 const LOG = path.join(HOME, "auto-refresh.log");
 const LOCK = path.join(HOME, "auto-refresh.lock");
+// TSS / UCSD SSO sign-in cookies are SESSION cookies: Chrome drops them when it closes,
+// even in a persistent profile. Save them after signing in and put them back each run.
+const STATE = path.join(HOME, "tss-cookies.json");
 const SCRAPER = path.join(__dirname, "tss-scrape.js");
 const argv = process.argv.slice(2);
 const flag = (f) => argv.includes(f);
@@ -103,14 +106,31 @@ function loadPlaywright() {
   }
   throw new Error("playwright-core is not installed — run: cd tss-scraper && npm install");
 }
-async function openBrowser(headless) {
+// A real (headed) browser window — UCSD sign-in can treat headless Chrome differently —
+// parked off-screen unless `visible` (the --login window, or --show).
+async function openBrowser(visible) {
   const { chromium } = loadPlaywright();
-  let last;
+  const args = visible ? [] : ["--window-position=-32000,-32000", "--window-size=1280,900"];
+  let last, ctx = null;
   for (const channel of ["chrome", "msedge", undefined]) {           // your installed Chrome first
-    try { return await chromium.launchPersistentContext(PROFILE, { headless, channel, viewport: { width: 1280, height: 900 }, acceptDownloads: true }); }
+    try { ctx = await chromium.launchPersistentContext(PROFILE, { headless: false, channel, args, viewport: { width: 1280, height: 900 }, acceptDownloads: true }); break; }
     catch (e) { last = e; }
   }
-  throw new Error("couldn't start Chrome/Edge: " + (last && last.message));
+  if (!ctx) throw new Error("couldn't start Chrome/Edge: " + (last && last.message));
+  try { const st = JSON.parse(fs.readFileSync(STATE, "utf8")); if (st.cookies && st.cookies.length) await ctx.addCookies(st.cookies); } catch (e) {}
+  return ctx;
+}
+async function saveCookies(ctx) {
+  try { fs.writeFileSync(STATE, JSON.stringify(await ctx.storageState())); } catch (e) { log("couldn't save the TSS cookies:", e.message); }
+}
+// After loading a TSS page, give UCSD SSO up to a minute to bounce back on its own.
+async function waitSignedIn(page, ms) {
+  const until = Date.now() + ms;
+  for (;;) {
+    try { if (await signedIn(page)) return true; } catch (e) {}
+    if (Date.now() > until) return false;
+    await page.waitForTimeout(3000);
+  }
 }
 // A detail page of this quarter: any TSS link stored in data.json for the current term.
 function startUrl() {
@@ -134,26 +154,41 @@ async function signedIn(page) {
 }
 
 async function login() {
-  const ctx = await openBrowser(false);
+  const ctx = await openBrowser(true);
   const page = ctx.pages()[0] || await ctx.newPage();
   await page.goto(startUrl(), { waitUntil: "domcontentloaded" });
   console.log("Sign in to TSS in the Chrome window (UCSD SSO + Duo). This window closes by itself once you're in.");
   const until = Date.now() + 10 * 60 * 1000;
   while (Date.now() < until) {
     await page.waitForTimeout(3000);
-    try { if (await signedIn(page)) { console.log("Signed in — the scheduled runs can use this session now."); await ctx.close(); return; } } catch (e) {}
+    try {
+      if (await signedIn(page)) {
+        await page.waitForTimeout(2000);
+        await saveCookies(ctx);
+        console.log("Signed in — saved the session for the scheduled runs (" + STATE + ").");
+        await ctx.close(); return;
+      }
+    } catch (e) {}
   }
   await ctx.close();
   throw new Error("timed out waiting for the TSS sign-in");
 }
 
 async function scrape() {
-  const ctx = await openBrowser(!flag("--show"));
+  const ctx = await openBrowser(flag("--show"));
   try {
     const page = ctx.pages()[0] || await ctx.newPage();
-    await page.goto(startUrl(), { waitUntil: "networkidle", timeout: 120000 });
-    await page.waitForTimeout(4000);                                  // let the Fiori app load its OData services
-    if (!(await signedIn(page))) { notify("TSS signed you out — run: node tss-scraper/auto-refresh.js --login"); return null; }
+    await page.goto(startUrl(), { waitUntil: "domcontentloaded", timeout: 120000 });
+    if (!(await waitSignedIn(page, 60000))) {
+      log("not signed in; page is " + page.url().slice(0, 120));
+      notify("TSS signed you out — run: node tss-scraper/auto-refresh.js --login"); return null;
+    }
+    await saveCookies(ctx);                                           // keep any renewed session cookies
+    // back on the course page (SSO may have bounced through other URLs), then let the
+    // Fiori app load and call its OData services, which discover() looks for
+    if (!/tss\.ucsd\.edu\/fiori/.test(page.url())) await page.goto(startUrl(), { waitUntil: "domcontentloaded" });
+    await page.waitForLoadState("networkidle", { timeout: 120000 }).catch(() => {});
+    await page.waitForTimeout(6000);
     await page.addScriptTag({ path: SCRAPER });
     const term = await page.evaluate(() => ({ year: TSS.cfg.year, period: TSS.cfg.period }));
     if (!term.year || !term.period) throw new Error("couldn't read the quarter from the TSS page");
@@ -167,6 +202,7 @@ async function scrape() {
     const file = path.join(REPO, `ucsd-seats-${term.year}-${term.period}.json`);
     await (await dl).saveAs(file);
     log(`scraped ${info.courses} courses (${info.errors} module errors) -> ${path.basename(file)}`);
+    await saveCookies(ctx);
     return { file, ...info };
   } finally { await ctx.close(); }
 }
