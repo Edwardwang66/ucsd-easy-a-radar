@@ -34,7 +34,15 @@ const ROOT = __dirname;
 const DATA = path.join(ROOT, "data.json");
 const SCHED = path.join(ROOT, "schedule.json");
 
-const S_CODE = 0, S_TYPE = 1, S_DAYS = 2, S_START = 3, S_BLD = 5, S_ROOM = 6, S_INSTR = 7;
+const S_CODE = 0, S_TYPE = 1, S_DAYS = 2, S_START = 3, S_BLD = 5, S_ROOM = 6, S_INSTR = 7, S_SEATA = 8, S_SEATL = 9;
+// TSS "001-006-LA" -> our "A06": new-term.js builds schedule.json's codes this way
+// (group letter = ASCII 64+n), so a TSS section maps to our row by code, even when
+// several labs meet at the same hour (CHEM 43A A06–A10).
+function ourCode(abbr) {
+  const m = /^(\d{3})-(\d{3})-([A-Z]{2})$/.exec(abbr || "");
+  return m ? String.fromCharCode(64 + +m[1]) + m[2].slice(-2) : null;
+}
+const seatNum = (v) => (v == null || v === "" || !isFinite(+v)) ? null : +v;
 // schedule.json marks a remote section with this building name and no room.
 const REMOTE = "RCLAS";
 
@@ -244,7 +252,7 @@ function main() {
   };
 
   const stats = { filled: 0, corrected: 0, locFixed: 0, faAdded: 0, curSet: 0, rowsAdded: 0, newProf: 0,
-    skipUmbrella: 0, skipNamesake: 0, skipIncompleteCourse: 0 };
+    skipUmbrella: 0, skipNamesake: 0, skipIncompleteCourse: 0, seatsMatched: 0, seatsChanged: 0 };
   const review = [];
   const samples = { filled: [], corrected: [], loc: [], rows: [] };
 
@@ -252,6 +260,21 @@ function main() {
   for (const [key, course] of Object.entries(sched.courses)) {
     const secs = tss.get(key);
     if (!secs) continue;
+
+    // Seats (open / capacity): by section code + type, which needs no time matching.
+    // Both scraper formats: seat-sync (openSeats/capacity) and tss-scrape (seatsAvail/seatsLimit).
+    {
+      const byCode = new Map();
+      for (const s of secs) { const c = ourCode(s.sectionCode); if (c) byCode.set(c + "|" + s.type, s); }
+      for (const x of course.sec) {
+        if (x[S_TYPE] === "FI") continue;
+        const t = byCode.get(x[S_CODE] + "|" + x[S_TYPE]); if (!t) continue;
+        const a = seatNum(t.openSeats != null ? t.openSeats : t.seatsAvail), l = seatNum(t.capacity != null ? t.capacity : t.seatsLimit);
+        if (a == null || l == null) continue;
+        stats.seatsMatched++;
+        if (x[S_SEATA] !== a || x[S_SEATL] !== l) { if (!dry) { x[S_SEATA] = a; x[S_SEATL] = l; } stats.seatsChanged++; }
+      }
+    }
 
     // If the schedule lists more sections of some type than TSS knows about,
     // the scrape is missing modules for this course (special-topics courses
@@ -472,7 +495,10 @@ function main() {
     data.recs.push(...added);
     data.newProf = [...newProf];
     sched.generated = new Date().toISOString().slice(0, 10);
-    sched.source = (sched.source || "") + " + TSS refresh";
+    // the page says "seats as of <date>": the scrape's own timestamp, else today
+    if (stats.seatsMatched) sched.seatsAsOf = String(scrape.generatedAt || scrape.generated || scrape.scrapedAt || sched.generated).slice(0, 10);
+    // run every few hours by tss-scraper/auto-refresh.js — don't grow the string each time
+    if (!/\+ TSS refresh$/.test(sched.source || "")) sched.source = (sched.source || "") + " + TSS refresh";
     fs.writeFileSync(SCHED, JSON.stringify(sched));
     fs.writeFileSync(DATA, JSON.stringify(data));
   }
@@ -481,6 +507,7 @@ function main() {
   console.log(`  schedule.json instructors filled : ${stats.filled}`);
   console.log(`  schedule.json instructors fixed  : ${stats.corrected}`);
   console.log(`  schedule.json rooms updated      : ${stats.locFixed}`);
+  console.log(`  schedule.json seats matched/changed: ${stats.seatsMatched} / ${stats.seatsChanged}`);
   console.log(`  data.fa names added              : ${stats.faAdded}`);
   console.log(`  recs rows marked teaching-now    : ${stats.curSet}`);
   console.log(`  recs rows added (src=2, 0x)      : ${stats.rowsAdded}`);
