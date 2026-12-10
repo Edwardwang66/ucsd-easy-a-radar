@@ -49,7 +49,8 @@ function notify(msg) {
   } catch (e) {}
 }
 function run(cmd, args, { quiet = false } = {}) {
-  const r = spawnSync(cmd, args, { cwd: REPO, encoding: "utf8", shell: process.platform === "win32" });
+  // no shell: on Windows node lives under "C:\Program Files\nodejs", and a shell would split that path
+  const r = spawnSync(cmd, args, { cwd: REPO, encoding: "utf8", shell: false, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
   const out = (r.stdout || "") + (r.stderr || "");
   if (!quiet) out.split("\n").filter(Boolean).forEach((l) => log("   ", l));
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (exit ${r.status})`);
