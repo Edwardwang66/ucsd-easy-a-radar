@@ -14,7 +14,7 @@
      not know which quarter the reader had picked. hist.json is fetched after first paint. -->
 <script>
 const TERM_DEFAULT='WI27';
-const TERM_FILES={WI27:{data:'data.27d421c778.json',schedule:'schedule.d23991ea73.json'},FA26:{data:'data.FA26.3c36ecebf9.json',schedule:'schedule.FA26.265225b42f.json'}};
+const TERM_FILES={WI27:{data:'data.27d421c778.json',schedule:'schedule.dd2486e3a1.json'},FA26:{data:'data.FA26.3c36ecebf9.json',schedule:'schedule.FA26.265225b42f.json'}};
 const TERM_KEY='easyA_term';
 const TERM_PICKED=(function(){try{var t=localStorage.getItem(TERM_KEY);if(t&&TERM_FILES[t])return t;}catch(e){}return TERM_DEFAULT;})();
 window.__dataPromise=fetch(TERM_FILES[TERM_PICKED].data).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();});
@@ -224,6 +224,11 @@ window.__dataPromise.catch(function(){});   // reported where the app awaits it
   .seatlink{font-size:11px;font-weight:600;color:var(--accent);text-decoration:none;white-space:nowrap}
   .seatlink:hover{text-decoration:underline}
   .legend .lg-note{color:var(--muted);margin-left:6px}
+  .seats{display:inline-block;margin-left:6px;padding:0 5px;border-radius:4px;font-size:10.5px;font-weight:700;font-family:var(--mono);white-space:nowrap;color:var(--ok-ink);background:color-mix(in srgb,var(--ok-ink) 12%,transparent)}
+  .seats.low{color:var(--lo-ink);background:color-mix(in srgb,var(--lo-ink) 14%,transparent)}
+  .seats.full{color:var(--hi-ink);background:color-mix(in srgb,var(--hi-ink) 12%,transparent)}
+  .seats-note{font-size:11px;color:var(--muted);padding:6px 8px 2px}
+  .seats-note.stale{color:var(--lo-ink)}
   .meth .meth-more{margin-top:4px}
   .meth .meth-more>summary{cursor:pointer;color:var(--accent);font-weight:600;width:max-content}
   .meth .meth-more[open]>summary{margin-bottom:3px}
@@ -379,7 +384,9 @@ window.__dataPromise.catch(function(){});   // reported where the app awaits it
   .sci .rm{margin-left:auto;border:0;background:transparent;color:var(--faint);cursor:pointer;font-size:17px;line-height:1;padding:0 2px;flex:none}
   .sci .rm:hover{color:var(--gF)}
   .sci .ctrls{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
-  .sci .ctrls label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted)}
+  .sci .ctrls label{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);min-width:0;max-width:100%}
+  /* a select grows to its longest option (now with seat counts) — keep it inside the card */
+  .sci .ctrls select{min-width:0;max-width:100%;flex:1 1 auto;text-overflow:ellipsis}
   .sci select{padding:5px 22px 5px 8px;border-radius:7px;font-size:12px;background-position:right 7px center}
   .sci .meets{margin-top:8px;font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
   .sci .meets .m{display:flex;gap:8px;font-family:var(--mono)}
@@ -1727,12 +1734,13 @@ function init(DATA){
         const s0=secs.find(x=>x[S_BLD])||secs[0];
         const where=s0&&s0[S_BLD]?(s0[S_BLD]==='RCLAS'?'online':esc(s0[S_BLD])+(s0[S_ROOM]?' '+esc(s0[S_ROOM]):'')):'';
         const who=[...new Set(secs.map(x=>x[S_INSTR]).filter(Boolean))].map(instrShort).join(', ');
-        return {code:codes[0],who,html:`<a href="${esc(p.u)}" target="_blank" rel="noopener"><b>${esc(codes[0])}</b>${when?' · '+when:''}${where?' · '+where:''}`};
+        const seatSec=secs.find(x=>x[S_SEATL]>0&&String(x[S_CODE])===codes[0])||secs.find(x=>x[S_SEATL]>0);
+        return {code:codes[0],who,html:`<a href="${esc(p.u)}" target="_blank" rel="noopener"><b>${esc(codes[0])}</b>${when?' · '+when:''}${where?' · '+where:''}${seatSec?' '+seatChip(seatSec):''}`};
       }).sort((a,b)=>a.code<b.code?-1:a.code>b.code?1:0);
       // name the instructor only when the sections differ (one name on every line is noise)
       const manyWho=new Set(items.map(x=>x.who)).size>1;
       items.forEach(x=>{x.html+=(manyWho&&x.who?' · '+esc(x.who):'')+'</a>';});
-      list.innerHTML=`<div class="sp-h">${list.dataset.mine==='1'?'This instructor’s sections':'Sections'} in ${esc(TERM.name)} — opens TSS (sign in first)</div>`+items.map(x=>x.html).join('');
+      list.innerHTML=`<div class="sp-h">${list.dataset.mine==='1'?'This instructor’s sections':'Sections'} in ${esc(TERM.name)} — opens TSS (sign in first)</div>`+items.map(x=>x.html).join('')+seatsNote();
       list.dataset.done='1'; placeSecPick(list);
     }).catch(()=>{list.innerHTML=`<a href="${TSS_HOME}" target="_blank" rel="noopener">Couldn’t load the sections — open TSS ↗</a>`;});
   }
@@ -2446,7 +2454,17 @@ function init(DATA){
   const CAL_COLORS=['#0E63AC','#1F9D6B','#B9700E','#7A4FC0','#C0392B','#0E8F8F','#B0357A','#5B7A0E','#2C5FA8','#A15C2B'];
   const DAYIDX={M:0,Tu:1,W:2,Th:3,F:4,Sa:5,Su:6}, DAYLAB=['Mon','Tue','Wed','Thu','Fri'], DAYLAB7=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
   const DAYFULL=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-  const S_CODE=0,S_TYPE=1,S_DAYS=2,S_START=3,S_END=4,S_BLD=5,S_ROOM=6,S_INSTR=7,S_CANC=10;
+  const S_CODE=0,S_TYPE=1,S_DAYS=2,S_START=3,S_END=4,S_BLD=5,S_ROOM=6,S_INSTR=7,S_SEATA=8,S_SEATL=9,S_CANC=10;
+  // Seats come from the last TSS scrape, not live — always say when they're from.
+  function seatsAsOf(){const d=SCHED&&(SCHED.seatsAsOf||(/(\d{4}-\d{2}-\d{2})\)\s*$/.exec(SCHED.source||'')||[])[1]||SCHED.generated);return d?ymd(d):null;}
+  function seatsStale(){const d=seatsAsOf();return !!d&&(Date.now()-d.getTime())>7*86400000;}
+  // a 0/0 section has no seat limit set — that's "unknown", not full
+  function seatShort(s){const a=s[S_SEATA],l=s[S_SEATL];if(a==null||!(l>0))return '';return a<=0?'full':a+'/'+l+' open';}
+  function seatChip(s){const a=s[S_SEATA],l=s[S_SEATL];if(a==null||!(l>0))return '';
+    return a<=0?'<span class="seats full" title="No open seats in the last scrape — waitlist on TSS">Full</span>'
+      :'<span class="seats'+(a<=Math.max(2,l*0.1)?' low':'')+'" title="'+a+' of '+l+' seats open in the last scrape">'+a+'/'+l+' open</span>';}
+  function seatsNote(){const d=seatsAsOf();if(!d)return '';
+    return '<div class="seats-note'+(seatsStale()?' stale':'')+'">Seats as of '+mdShort(d)+(seatsStale()?' — may be out of date':'')+'. Live counts are on TSS.</div>';}
   function parseDays(s){const out=[],re=/Su|Sa|Th|Tu|M|W|F/g;let m;while((m=re.exec(s||''))!==null)out.push(DAYIDX[m[0]]);return out;}
   function parseMin(t){const m=/^(\d{1,2}):(\d{2})\s*([ap])?/i.exec(String(t||''));if(!m)return null;let h=+m[1];const mi=+m[2],ap=(m[3]||'').toLowerCase();if(ap==='p'&&h!==12)h+=12;if(ap==='a'&&h===12)h=0;return h*60+mi;}
   // Group sections by the exact first character of the section code. WebReg's
@@ -2670,12 +2688,12 @@ function init(DATA){
     if(!course)return `<div class="sci"><div class="h"><span class="code">${esc(it.k)}</span><button class="rm" data-rm="${esc(it.k)}">×</button></div><div class="ttl">Not offered in ${TERM.name}.</div></div>`;
     const groupChoices=ScheduleInstructor.instructorGroupChoices(groups);
     const grpSel=groupChoices.length>1?`<label>Instructor / section <select data-grp="${esc(it.k)}">${groupChoices.map(choice=>`<option value="${choice.group}"${choice.group===gl?' selected':''}>${esc(choice.label)}</option>`).join('')}</select></label>`:'';
-    const optSel=Object.keys(opts).map(ty=>{const list=opts[ty],cur=secs.find(s=>s[S_TYPE]===ty);return `<label>${esc(ty)} <select data-pick="${esc(it.k)}" data-ty="${esc(ty)}">${list.map(rows=>{const c=rows[0][S_CODE];const when=rows.map(s=>(s[S_DAYS]||'TBA')+(s[S_START]?' '+s[S_START]:'')).join(' + ');const where=rows[0][S_BLD]&&rows[0][S_BLD]!=='RCLAS'?' · '+rows[0][S_BLD]:(rows[0][S_BLD]==='RCLAS'?' · online':'');return `<option value="${esc(c)}"${(cur&&cur[S_CODE]===c)?' selected':''}>${esc(c)} · ${esc(when)}${esc(where)}</option>`;}).join('')}</select></label>`;}).join('');
+    const optSel=Object.keys(opts).map(ty=>{const list=opts[ty],cur=secs.find(s=>s[S_TYPE]===ty);return `<label>${esc(ty)} <select data-pick="${esc(it.k)}" data-ty="${esc(ty)}">${list.map(rows=>{const c=rows[0][S_CODE];const when=rows.map(s=>(s[S_DAYS]||'TBA')+(s[S_START]?' '+s[S_START]:'')).join(' + ');const where=rows[0][S_BLD]&&rows[0][S_BLD]!=='RCLAS'?' · '+rows[0][S_BLD]:(rows[0][S_BLD]==='RCLAS'?' · online':'');const st=seatShort(rows[0]);return `<option value="${esc(c)}"${(cur&&cur[S_CODE]===c)?' selected':''}>${esc(c)} · ${esc(when)}${esc(where)}${st?' · '+esc(st):''}</option>`;}).join('')}</select></label>`;}).join('');
     // TSS occasionally lists a section in the small hours (WI27: HUM 2 A12 "W, F 03:00 AM",
     // MUS 87 A00 "W 03:00 AM") — almost certainly a data-entry slip for p.m. Show it as
     // listed, but say so, rather than silently moving it.
     const oddHour=s=>{const m=parseMin(s[S_START]);return m!=null&&m<360;};
-    const meets=secs.map(s=>{const tba=!(s[S_DAYS]&&s[S_START]),odd=!tba&&oddHour(s);return `<div class="m${tba?' tba':''}"><span class="mt">${esc(s[S_TYPE])}</span><span>${esc(s[S_DAYS]||'TBA')} ${esc(s[S_START]||'')}${s[S_END]?'–'+esc(s[S_END]):''}</span><span>${esc(s[S_BLD]||'')}${s[S_ROOM]?' '+esc(s[S_ROOM]):''}</span></div>${odd?'<div class="conf-note odd-hour">⚠ TSS lists this section at '+esc(s[S_START])+' — probably a typo for p.m. Check the time on TSS before planning around it.</div>':''}`;}).join('');
+    const meets=secs.map(s=>{const tba=!(s[S_DAYS]&&s[S_START]),odd=!tba&&oddHour(s);return `<div class="m${tba?' tba':''}"><span class="mt">${esc(s[S_TYPE])}</span><span>${esc(s[S_DAYS]||'TBA')} ${esc(s[S_START]||'')}${s[S_END]?'–'+esc(s[S_END]):''}</span><span>${esc(s[S_BLD]||'')}${s[S_ROOM]?' '+esc(s[S_ROOM]):''}${seatChip(s)}</span></div>${odd?'<div class="conf-note odd-hour">⚠ TSS lists this section at '+esc(s[S_START])+' — probably a typo for p.m. Check the time on TSS before planning around it.</div>':''}`;}).join('');
     const finRows=finalsFor(course,gl).map(s=>{
       const d=parseFiDate(s), wd=d?WD[d.getDay()]+' ':'';
       return `<div class="m fin"><span class="mt">FI</span><span>${wd}${esc(s[S_DAYS]||'')} ${esc(s[S_START]||'')}${s[S_END]?'–'+esc(s[S_END]):''}</span><span>Final exam</span></div>`;
@@ -2805,7 +2823,7 @@ function init(DATA){
       <div class="st"><div class="v">${schItems.length}</div><div class="l">Courses</div></div>
       <div class="st"><div class="v">${units%1?units.toFixed(1):units}</div><div class="l">Units</div></div>
       <div class="st" title="${nConf?'Pairs of courses that clash: '+timePairs.size+' in class time, '+finPairs.size+' in final exams':'No class-time or final-exam conflicts'}"><div class="v ${nConf?'warn':''}">${nConf}</div><div class="l">Conflict${nConf===1?'':'s'}</div></div>`;
-    $('schedItems').innerHTML=schItems.map((it,ci)=>schItemHTML(it,ci)).join('');
+    $('schedItems').innerHTML=schItems.map((it,ci)=>schItemHTML(it,ci)).join('')+seatsNote();
     {const btn=$('openAllPages');if(btn){btn.disabled=schItems.length===0;const c=$('openAllCnt');if(c)c.textContent=schItems.length?`· ${schItems.length}`:'';}}
     // Saturday / Sunday columns only when a picked section meets then
     const lastDay=evs.reduce((m,e)=>Math.max(m,e.d),4);

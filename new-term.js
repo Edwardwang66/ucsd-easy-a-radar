@@ -315,6 +315,7 @@ for (const nc of norm.values()) {
 
 const schedule = {
   term: code, termName, generated: new Date().toISOString().slice(0, 10),
+  seatsAsOf: scrapedAt.slice(0, 10) || new Date().toISOString().slice(0, 10),   // the page shows "seats as of <date>"
   source: `TSS Schedule of Classes scrape (${inputs.map((f) => path.basename(f)).join(" + ")}, ${scrapedAt.slice(0, 10)})`,
   secCols: old.secCols, buildings: old.buildings, courses,
 };
